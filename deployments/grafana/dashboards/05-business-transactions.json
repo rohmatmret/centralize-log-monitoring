@@ -1,0 +1,72 @@
+{
+  "uid": "clm-business-tx",
+  "title": "5. Business Transaction Monitoring",
+  "tags": ["clm", "business", "orders", "payments", "inventory"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Order Creation Outcomes (/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(business_operations_total{service=\"order-service\", operation=\"create_order\"}[1m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Order Confirmation Success Ratio (5m)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(business_operations_total{service=\"order-service\", operation=\"create_order\", outcome=\"confirmed\"}[5m])) / clamp_min(sum(rate(business_operations_total{service=\"order-service\", operation=\"create_order\"}[5m])), 1e-6)",
+          "legendFormat": "Confirmed %"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Business Operation p95 Latency (Order, Payment, Inventory)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (service, operation, le) (rate(business_operation_duration_seconds_bucket[1m])))",
+          "legendFormat": "{{service}} {{operation}} p95"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Payment & Inventory Operation Outcomes (/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service, operation, outcome) (rate(business_operations_total{service=~\"payment-service|inventory-service\"}[1m]))",
+          "legendFormat": "{{service}} {{operation}} ({{outcome}})"
+        }
+      ]
+    }
+  ]
+}

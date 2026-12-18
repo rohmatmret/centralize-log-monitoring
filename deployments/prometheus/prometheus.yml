@@ -1,0 +1,70 @@
+# =============================================================================
+# Prometheus Configuration - Mini CLM Platform
+# Scrapes all Go microservices, logging pipeline services, Fluent Bit,
+# RabbitMQ (built-in rabbitmq_prometheus), PostgreSQL exporter, and cAdvisor.
+# =============================================================================
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    platform: mini-clm
+    environment: local
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: order-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["order-service:8081"]
+
+  - job_name: payment-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["payment-service:8082"]
+
+  - job_name: inventory-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["inventory-service:8083"]
+
+  - job_name: log-ingestion-gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["log-ingestion-gateway:8084"]
+
+  - job_name: log-processor
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["log-processor:8085"]
+
+  - job_name: fluent-bit
+    metrics_path: /api/v1/metrics/prometheus
+    static_configs:
+      - targets: ["fluent-bit:2020"]
+
+  - job_name: rabbitmq
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  - job_name: postgres-exporter
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: cadvisor
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: tempo
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["tempo:3200"]

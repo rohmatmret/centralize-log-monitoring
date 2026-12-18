@@ -1,0 +1,27 @@
+# =============================================================================
+# Optional Localhost-Only Debug / Integration-Test Port Overrides
+# Usage: docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+# Strictly binds to 127.0.0.1 so internal services are never exposed on 0.0.0.0.
+# =============================================================================
+
+services:
+  rabbitmq:
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+  log-ingestion-gateway:
+    ports:
+      - "127.0.0.1:8084:8084"
+  log-processor:
+    ports:
+      - "127.0.0.1:8085:8085"
+  fluent-bit:
+    ports:
+      - "127.0.0.1:2020:2020"
+  tempo:
+    ports:
+      - "127.0.0.1:3200:3200"
+      - "127.0.0.1:4318:4318"

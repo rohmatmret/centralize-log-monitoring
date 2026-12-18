@@ -1,0 +1,22 @@
+# Environment & secrets
+.env
+.env.local
+*.secret
+
+# Build artifacts
+bin/
+dist/
+load-test
+*.exe
+*.out
+coverage.html
+
+# Go / IDE / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local benchmark/test scratch
+tmp/
+*.log

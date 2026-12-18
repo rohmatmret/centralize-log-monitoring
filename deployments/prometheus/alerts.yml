@@ -1,0 +1,180 @@
+# =============================================================================
+# Prometheus Alerting Rules - Mini CLM Platform
+#
+# NOTE: Thresholds and `for` durations below are PROTOTYPE DEMONSTRATION DEFAULTS
+# tuned to trigger visibly during local failure simulations and 10-15 minute
+# technical interviews. They are NOT universal production SLOs. In production,
+# derive thresholds from error budgets and multi-window burn-rate alerts.
+# =============================================================================
+
+groups:
+  - name: clm-application-alerts
+    rules:
+      - alert: HighHTTPErrorRate
+        expr: |
+          (
+            sum by (service) (rate(http_requests_total{status_class="5xx"}[2m]))
+            /
+            clamp_min(sum by (service) (rate(http_requests_total[2m])), 1e-6)
+          ) > 0.05
+          and
+          sum by (service) (rate(http_requests_total[2m])) > 0.1
+        for: 1m
+        labels:
+          severity: critical
+          component: application
+          threshold_type: prototype_default
+        annotations:
+          summary: "High HTTP 5xx error rate on {{ $labels.service }}"
+          description: "{{ $labels.service }} 5xx error rate is {{ $value | humanizePercentage }} (prototype threshold: >5% for 1m)."
+
+      - alert: HighAPILatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (service, le) (rate(http_request_duration_seconds_bucket[2m]))
+          ) > 0.5
+        for: 1m
+        labels:
+          severity: warning
+          component: application
+          threshold_type: prototype_default
+        annotations:
+          summary: "High API p95 latency on {{ $labels.service }}"
+          description: "{{ $labels.service }} p95 HTTP latency is {{ $value | printf \"%.3f\" }}s (prototype threshold: >0.5s for 1m)."
+
+  - name: clm-logging-pipeline-alerts
+    rules:
+      - alert: RabbitMQQueueBacklog
+        expr: |
+          sum by (queue) (rabbitmq_queue_messages_ready{queue=~"clm\\.logs\\..*"}) > 500
+        for: 1m
+        labels:
+          severity: warning
+          component: rabbitmq
+          threshold_type: prototype_default
+        annotations:
+          summary: "RabbitMQ queue backlog growing on {{ $labels.queue }}"
+          description: "Queue {{ $labels.queue }} has {{ $value }} ready messages awaiting consumption (prototype threshold: >500 for 1m)."
+
+      - alert: RabbitMQUnavailable
+        expr: up{job="rabbitmq"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          component: rabbitmq
+          threshold_type: prototype_default
+        annotations:
+          summary: "RabbitMQ broker is unreachable"
+          description: "Prometheus cannot scrape RabbitMQ exporter for >30s. Fluent Bit should buffer logs on disk while gateway returns HTTP 503."
+
+      - alert: LogIngestionFailures
+        expr: |
+          sum(rate(log_ingestion_requests_total{status_code=~"5.."}[2m])) > 0
+          or
+          sum(rate(rabbitmq_publish_errors_total[2m])) > 0
+        for: 30s
+        labels:
+          severity: critical
+          component: log-ingestion-gateway
+          threshold_type: prototype_default
+        annotations:
+          summary: "Log Ingestion Gateway publishing failures detected"
+          description: "Gateway is returning 5xx or experiencing RabbitMQ publish confirm errors ({{ $value | printf \"%.2f\" }}/s)."
+
+      - alert: LogProcessingFailures
+        expr: |
+          sum(rate(log_persistence_errors_total[2m])) > 0
+          or
+          sum(rate(rabbitmq_processing_errors_total[2m])) > 0
+        for: 30s
+        labels:
+          severity: critical
+          component: log-processor
+          threshold_type: prototype_default
+        annotations:
+          summary: "Log Processor experiencing persistence or processing failures"
+          description: "Log processor error rate is {{ $value | printf \"%.2f\" }}/s. Check PostgreSQL health and clm.logs.dlq."
+
+      - alert: PostgreSQLUnavailable
+        expr: pg_up == 0 or up{job="postgres-exporter"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          component: postgres
+          threshold_type: prototype_default
+        annotations:
+          summary: "PostgreSQL centralized log store is unavailable"
+          description: "PostgreSQL is unreachable for >30s. Log processor holds RabbitMQ deliveries unacknowledged until recovery."
+
+      - alert: FluentBitOutputFailures
+        expr: |
+          sum(rate(fluentbit_output_retries_total[2m])) > 0.5
+          or
+          sum(rate(fluentbit_output_retries_failed_total[2m])) > 0
+          or
+          sum(rate(fluentbit_output_dropped_records_total[2m])) > 0
+        for: 30s
+        labels:
+          severity: warning
+          component: fluent-bit
+          threshold_type: prototype_default
+        annotations:
+          summary: "Fluent Bit output retries, failures, or dropped records detected"
+          description: "Fluent Bit is retrying or failing delivery to log-ingestion-gateway ({{ $value | printf \"%.2f\" }}/s)."
+
+      - alert: DeadLetterQueueNonEmpty
+        expr: sum(rabbitmq_queue_messages_ready{queue="clm.logs.dlq"}) > 0
+        for: 30s
+        labels:
+          severity: warning
+          component: rabbitmq
+          threshold_type: prototype_default
+        annotations:
+          summary: "Dead-letter queue clm.logs.dlq contains unprocessable messages"
+          description: "{{ $value }} message(s) routed to clm.logs.dlq. Inspect headers (x-failure-reason, x-retry-count) per runbook."
+
+      - alert: TempoUnavailable
+        expr: up{job="tempo"} == 0
+        for: 30s
+        labels:
+          severity: warning
+          component: tempo
+          threshold_type: prototype_default
+        annotations:
+          summary: "Grafana Tempo distributed tracing backend is unreachable"
+          description: "Tempo has been down for >30s. Business services drop spans via bounded non-blocking OTel BatchSpanProcessor without impacting requests."
+
+  - name: clm-infrastructure-alerts
+    rules:
+      - alert: HighContainerCPUUsage
+        expr: |
+          (
+            sum by (id, name) (rate(container_cpu_usage_seconds_total{id=~"/docker/.+"}[2m]))
+            /
+            clamp_min(sum by (id, name) (container_spec_cpu_quota{id=~"/docker/.+"} / container_spec_cpu_period{id=~"/docker/.+"}), 0.1)
+          ) > 0.80
+        for: 1m
+        labels:
+          severity: warning
+          component: infrastructure
+          threshold_type: prototype_default
+        annotations:
+          summary: "High container CPU utilization on {{ $labels.name }}{{ $labels.id }}"
+          description: "Container {{ $labels.name }}{{ $labels.id }} is using {{ $value | humanizePercentage }} of its CPU quota (prototype threshold: >80% for 1m)."
+
+      - alert: HighContainerMemoryUsage
+        expr: |
+          (
+            sum by (id, name) (container_memory_working_set_bytes{id=~"/docker/.+"})
+            /
+            clamp_min(sum by (id, name) (container_spec_memory_limit_bytes{id=~"/docker/.+"} > 0), 1)
+          ) > 0.80
+        for: 1m
+        labels:
+          severity: warning
+          component: infrastructure
+          threshold_type: prototype_default
+        annotations:
+          summary: "High container memory utilization on {{ $labels.name }}{{ $labels.id }}"
+          description: "Container {{ $labels.name }}{{ $labels.id }} working set is {{ $value | humanizePercentage }} of its memory limit (prototype threshold: >80% for 1m)."

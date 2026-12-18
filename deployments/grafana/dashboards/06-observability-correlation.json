@@ -1,0 +1,175 @@
+{
+  "uid": "clm-observability-rca",
+  "title": "6. Observability Correlation (Metrics + Logs + Traces)",
+  "tags": ["clm", "observability", "tempo", "exemplars", "postgres-logs", "rca"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "10s",
+  "time": { "from": "now-15m", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "custom",
+        "query": "All,order-service,payment-service,inventory-service",
+        "current": { "text": "All", "value": "All" },
+        "options": [
+          { "text": "All", "value": "All", "selected": true },
+          { "text": "order-service", "value": "order-service", "selected": false },
+          { "text": "payment-service", "value": "payment-service", "selected": false },
+          { "text": "inventory-service", "value": "inventory-service", "selected": false }
+        ]
+      },
+      {
+        "name": "level",
+        "label": "Log Level",
+        "type": "custom",
+        "query": "All,ERROR,WARN,INFO,DEBUG",
+        "current": { "text": "All", "value": "All" },
+        "options": [
+          { "text": "All", "value": "All", "selected": true },
+          { "text": "ERROR", "value": "ERROR", "selected": false },
+          { "text": "WARN", "value": "WARN", "selected": false },
+          { "text": "INFO", "value": "INFO", "selected": false },
+          { "text": "DEBUG", "value": "DEBUG", "selected": false }
+        ]
+      },
+      {
+        "name": "trace_id",
+        "label": "Trace ID",
+        "type": "textbox",
+        "current": { "text": "", "value": "" }
+      },
+      {
+        "name": "order_id",
+        "label": "Order ID",
+        "type": "textbox",
+        "current": { "text": "", "value": "" }
+      },
+      {
+        "name": "search",
+        "label": "Message / JSONB Search",
+        "type": "textbox",
+        "current": { "text": "", "value": "" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "API Latency p95/p99 with Clickable Tempo Exemplars (Click Dots -> Open Trace)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[1m])))",
+          "legendFormat": "{{service}} p95",
+          "exemplar": true
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.99, sum by (service, le) (rate(http_request_duration_seconds_bucket[1m])))",
+          "legendFormat": "{{service}} p99",
+          "exemplar": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Tempo Span Metrics — Call & Error Rate by Service / Span",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service, span_name) (rate(traces_spanmetrics_calls_total[1m]))",
+          "legendFormat": "{{service}} {{span_name}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (service, span_name) (rate(traces_spanmetrics_calls_total{status_code=\"STATUS_CODE_ERROR\"}[1m]))",
+          "legendFormat": "ERR {{service}} {{span_name}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Tempo Service Graph — Inter-Service Call Rate & Failures (client -> server)",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (client, server) (rate(traces_service_graph_request_total[1m]))",
+          "legendFormat": "{{client}} -> {{server}} (total)"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (client, server) (rate(traces_service_graph_request_failed_total[1m]))",
+          "legendFormat": "{{client}} -> {{server}} (failed)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Centralized Log Search (PostgreSQL clm_logs) — Click trace_id to Open Distributed Trace in Tempo",
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 15 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "postgres-logs" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "trace_id" },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open Trace in Tempo",
+                    "url": "/explore?schemaVersion=1&panes=%7B%22t%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22${__value.raw}%22%7D%5D%7D%7D",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT timestamp, service_name, level, category, trace_id, span_id, correlation_id, order_id, message, metadata::text AS metadata FROM clm_logs WHERE $__timeFilter(timestamp) AND ('${service:raw}' = 'All' OR service_name = '${service:raw}') AND ('${level:raw}' = 'All' OR level = '${level:raw}') AND ('${trace_id:raw}' = '' OR trace_id = '${trace_id:raw}') AND ('${order_id:raw}' = '' OR order_id = '${order_id:raw}') AND ('${search:raw}' = '' OR message ILIKE '%' || '${search:raw}' || '%' OR metadata::text ILIKE '%' || '${search:raw}' || '%') ORDER BY timestamp DESC LIMIT 200;"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Recent Distributed Traces (Grafana Tempo — Direct TraceQL Search)",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 27 },
+      "datasource": { "type": "tempo", "uid": "tempo" },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{}",
+          "limit": 20,
+          "tableType": "traces"
+        }
+      ]
+    }
+  ]
+}

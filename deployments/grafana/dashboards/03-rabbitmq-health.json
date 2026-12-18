@@ -1,0 +1,89 @@
+{
+  "uid": "clm-rabbitmq-health",
+  "title": "3. RabbitMQ Health",
+  "tags": ["clm", "rabbitmq", "messaging"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Queue Depth — Ready Messages",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_queue_messages_ready{queue=~\"clm\\\\.logs\\\\..*\"}",
+          "legendFormat": "{{queue}} ready"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Queue Depth — Unacknowledged Messages",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_queue_messages_unacked{queue=~\"clm\\\\.logs\\\\..*\"}",
+          "legendFormat": "{{queue}} unacked"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Message Publish, Deliver & Ack Rates (msg/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(rabbitmq_channel_messages_published_total[1m]))",
+          "legendFormat": "Published/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(rabbitmq_channel_messages_confirmed_total[1m]))",
+          "legendFormat": "Confirmed/s"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(rabbitmq_channel_messages_delivered_ack_total[1m]))",
+          "legendFormat": "Delivered/s"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(rabbitmq_channel_messages_acked_total[1m]))",
+          "legendFormat": "Acked/s"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Consumer Utilization & Broker Memory Used",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_queue_consumer_utilisation{queue=~\"clm\\\\.logs\\\\..*\"}",
+          "legendFormat": "{{queue}} consumer utilisation"
+        },
+        {
+          "refId": "B",
+          "expr": "rabbitmq_queue_consumers{queue=~\"clm\\\\.logs\\\\..*\"}",
+          "legendFormat": "{{queue}} consumers"
+        }
+      ]
+    }
+  ]
+}

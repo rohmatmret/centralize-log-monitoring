@@ -1,0 +1,115 @@
+{
+  "uid": "clm-logging-pipeline",
+  "title": "2. Centralized Logging Pipeline",
+  "tags": ["clm", "logging", "fluent-bit", "gateway", "processor"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Pipeline Throughput (Records/sec: Fluent Bit -> Gateway -> RabbitMQ -> Postgres)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(fluentbit_output_proc_records_total[1m]))",
+          "legendFormat": "Fluent Bit Sent"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(rabbitmq_publish_success_total[1m]))",
+          "legendFormat": "Gateway Confirmed to RabbitMQ"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(rabbitmq_messages_consumed_total[1m]))",
+          "legendFormat": "Processor Consumed"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(log_persistence_success_total[1m]))",
+          "legendFormat": "PostgreSQL Persisted"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Pipeline Errors, Retries & Duplicates Skipped (/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(fluentbit_output_retries_total[1m]))",
+          "legendFormat": "Fluent Bit Retries/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(fluentbit_output_dropped_records_total[1m]))",
+          "legendFormat": "Fluent Bit Dropped/s"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(rabbitmq_publish_errors_total[1m]))",
+          "legendFormat": "Gateway Publish Errors/s"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(log_persistence_errors_total[1m]))",
+          "legendFormat": "Processor DB Errors/s"
+        },
+        {
+          "refId": "E",
+          "expr": "rate(log_persistence_duplicates_skipped_total[1m])",
+          "legendFormat": "Idempotent Duplicates Skipped/s"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Gateway & Processor Latency p95",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (outcome, le) (rate(log_ingestion_request_duration_seconds_bucket[1m])))",
+          "legendFormat": "Gateway p95 ({{outcome}})"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (queue, le) (rate(log_processing_duration_seconds_bucket[1m])))",
+          "legendFormat": "Processor Batch p95 ({{queue}})"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Processor Batch Size (avg) & Gateway Records by Source Service",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (queue) (rate(log_batch_size_sum[1m])) / clamp_min(sum by (queue) (rate(log_batch_size_count[1m])), 1e-6)",
+          "legendFormat": "Avg Batch Size ({{queue}})"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (source_service) (rate(log_ingestion_records_total{outcome=\"accepted\"}[1m]))",
+          "legendFormat": "Ingested {{source_service}}/s"
+        }
+      ]
+    }
+  ]
+}
