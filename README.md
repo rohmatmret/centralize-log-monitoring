@@ -23,57 +23,75 @@ In a 24/7 e-commerce order pipeline, a single checkout spans Order, Inventory, a
 
 ## 2. Architecture
 
-```text
-                      ┌──────────────────────────────────────────────────────────┐
-                      │                  clm-app-net (Business)                  │
-                      │                                                          │
-Client / LoadGen ─────┼──▶ [ order-service :8081 ] ──HTTP──▶ [ inventory-service :8083 ]
- (127.0.0.1:8081)     │              │                                           │
-                      │              └──HTTP──▶ [ payment-service :8082 ]        │
-                      └──────────────┬──────────────┬──────────────┬─────────────┘
-                                     │ Structured JSON to stdout ONLY
-                                     ▼              ▼              ▼
-                      ┌──────────────────────────────────────────────────────────┐
-                      │   Docker Engine (json-file driver + container labels)    │
-                      │   /var/lib/docker/containers/<cid>/<cid>-json.log        │
-                      └─────────────────────────────┬────────────────────────────┘
-                                                    │ Tail + SQLite Tail DB
-                                                    ▼
-┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│                              clm-pipeline-net (Logging)                                  │
-│                                                                                          │
-│  [ fluent-bit ] (JSON parse, Lua metadata enrich, grep opt-in, filesystem buffering)     │
-│        │  HTTP POST /api/v1/logs (JSON batch, retry/backoff)                             │
-│        ▼                                                                                 │
-│  [ log-ingestion-gateway :8084 ] (validate, normalize, event_id, backpressure,           │
-│        │                          pipelined AMQP publisher confirms + mandatory)         │
-│        ▼                                                                                 │
-│  [ rabbitmq :5672 ]  clm.logs.exchange (topic, durable)                                  │
-│      ├── logs.application, logs.audit ──▶ clm.logs.queue ───────┐                        │
-│      ├── logs.error                   ──▶ clm.logs.error.queue ─┼─▶ (DLX) clm.logs.dlq   │
-│      └── clm.logs.retry.exchange (10s TTL) ◀────────────────────┘                        │
-│        │  Manual ack, prefetch=200, bounded worker pools                                 │
-│        ▼                                                                                 │
-│  [ log-processor :8085 ] (validate, micro-batch, PG tx commit -> ack, ON CONFLICT)       │
-│        │  pgxpool                                                                        │
-│        ▼                                                                                 │
-│  [ postgres :5432 ]  clm_logs (JSONB metadata, targeted B-tree/partial indexes)          │
-└──────────────────────────────────────────────────────────────────────────────────────────┘
+### System Topology & Network Isolation
 
-┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│                           clm-monitoring-net (Observability)                             │
-│  [ tempo :3200/:4318 ] ◀── OTLP HTTP spans from all 5 Go services (bounded non-blocking) │
-│        │  metrics_generator (Service Graph + RED span metrics -> remote_write)           │
-│        ▼                                                                                 │
-│  [ prometheus :9090 ]  ◀── scrapes 11 targets (incl. tempo) + Exemplar storage           │
-│        │                                                                                 │
-│        ▼                                                                                 │
-│  [ grafana :3000 ]     3 datasources (Prometheus, Tempo, PostgreSQL Logs)                │
-│                        6 auto-provisioned dashboards (Metrics <-> Logs <-> Traces RCA)   │
-└──────────────────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    client["Client / Go Load Generator"]
+
+    subgraph appNet["clm-app-net (Business Microservices — Isolated from Broker & DB)"]
+        direction LR
+        order["Order Service (:8081)\nSaga Orchestrator + Bounded Store"]
+        inv["Inventory Service (:8083)\nStock Reserve / Release"]
+        pay["Payment Service (:8082)\nLatency, Decline & Timeout Sim"]
+        order -->|"HTTP + traceparent\n+ X-Correlation-ID"| inv
+        order -->|"HTTP + traceparent\n+ X-Correlation-ID"| pay
+    end
+
+    dockerLog["Docker json-file Log Driver\n/var/lib/docker/containers/*/*-json.log\n(10m x 3 rotation + com.clm.* labels)"]
+
+    subgraph pipeNet["clm-pipeline-net (Centralized Logging Pipeline)"]
+        direction LR
+        fb["Fluent Bit (:2020)\nTail DB + Lua + Grep\n+ FS Buffer (256M)"]
+        gw["Go Log Ingestion Gateway (:8084)\nNormalize + Semaphore (64)\n+ Publisher Confirms"]
+        rmq["RabbitMQ (:5672 / :15692)\nclm.logs.queue, error.queue,\nretry.queue (10s TTL), dlq"]
+        proc["Go Log Processor (:8085)\n4 Workers + Micro-Batch\n+ Manual Ack AFTER TX"]
+        pg[("PostgreSQL 16 (:5432)\nclm_logs + JSONB\nON CONFLICT (event_id)")]
+
+        fb -->|"HTTP POST /api/v1/logs\n(200 only after confirm;\n503 triggers disk retry)"| gw
+        gw -->|"AMQP 0-9-1 Persistent\nMandatory + Confirms"| rmq
+        rmq -->|"Deliver (prefetch=200)\nManual Ack"| proc
+        proc -->|"pgxpool Single TX\nIdempotent Batch"| pg
+    end
+
+    subgraph monNet["clm-monitoring-net (Observability & 3-Pillar Correlation)"]
+        direction TB
+        tempo["Grafana Tempo (:4318 / :3200)\nOTLP Trace Store +\nService Graph & Span Metrics"]
+        prom["Prometheus (:9090)\n11 Targets + 12 Alerts\n+ Exemplar Storage"]
+        exp["Exporters\npostgres-exporter (:9187)\ncAdvisor (:8080)"]
+        graf["Grafana (:3000)\n3 Datasources + 6 Dashboards\nMetrics <-> Logs <-> Traces"]
+
+        tempo -->|"Remote Write\n(Span Metrics & Service Graph)"| prom
+        prom -->|"Scrape (5s)"| exp
+        prom -->|"Scrape (5s)"| tempo
+        graf -->|"PromQL + Exemplars"| prom
+        graf -->|"TraceQL + Service Map"| tempo
+    end
+
+    client -->|"127.0.0.1:8081"| order
+    order -.->|"JSON stdout"| dockerLog
+    inv -.->|"JSON stdout"| dockerLog
+    pay -.->|"JSON stdout"| dockerLog
+    dockerLog -->|"Read-Only Tail (:ro)\nNo docker.sock"| fb
+
+    order -.->|"OTLP HTTP Spans"| tempo
+    inv -.->|"OTLP HTTP Spans"| tempo
+    pay -.->|"OTLP HTTP Spans"| tempo
+    gw -.->|"OTLP HTTP (20%)"| tempo
+    proc -.->|"OTLP HTTP (20%)"| tempo
+
+    exp -->|"Read-Only Metrics"| pg
+    graf -->|"Read-Only SQL/JSONB Logs\n(clm_exporter)"| pg
+    prom -.->|"Scrape /metrics (5s)"| order
+    prom -.->|"Scrape /metrics (5s)"| inv
+    prom -.->|"Scrape /metrics (5s)"| pay
+    prom -.->|"Scrape /metrics (5s)"| fb
+    prom -.->|"Scrape /metrics (5s)"| gw
+    prom -.->|"Scrape /metrics (5s)"| rmq
+    prom -.->|"Scrape /metrics (5s)"| proc
 ```
 
-Detailed diagrams and contracts: [docs/architecture.md](docs/architecture.md) and [docs/data-flow.md](docs/data-flow.md).
+Detailed system diagrams (RabbitMQ topology, PostgreSQL ERD, Order Saga sequence, Retry/DLQ decision tree) and contracts: [docs/architecture.md](docs/architecture.md), [docs/data-flow.md](docs/data-flow.md), and [docs/reliability.md](docs/reliability.md).
 
 ---
 
@@ -97,6 +115,21 @@ Detailed diagrams and contracts: [docs/architecture.md](docs/architecture.md) an
 
 ## 4. How Logs Travel from Go stdout to PostgreSQL
 
+```mermaid
+flowchart LR
+    a["Go Microservices\nJSON stdout\n(UUIDv7 event_id)"]
+    b["Docker json-file\nWrap + com.clm.* attrs\n(10m x 3 rotation)"]
+    c["Fluent Bit\nTail DB + Lua + Grep\n+ FS Buffer (256M)"]
+    d["Ingestion Gateway\nValidate + Normalize\n+ Publisher Confirms"]
+    e["RabbitMQ\nclm.logs.queue\nclm.logs.error.queue"]
+    f["Log Processor\nMicro-Batch (100/500ms)\n+ Manual Ack"]
+    g[("PostgreSQL\nclm_logs + JSONB\nIdempotent Upsert")]
+    dlq["clm.logs.dlq\n(Malformed / >5 Retries)"]
+
+    a --> b --> c -->|"HTTP 200 / 503"| d -->|"AMQP Confirm"| e --> f -->|"TX Commit"| g
+    f -.->|"Nack(requeue=false)\nor Retry Exhausted"| dlq
+```
+
 1. Business services write single-line JSON events to `stdout` via `internal/logger` (with UUIDv7 `event_id`, UTC `timestamp`, `trace_id`, `span_id`, `correlation_id`, `order_id`, and `metadata`). They have **zero** RabbitMQ or PostgreSQL dependencies and are network-isolated on `clm-app-net`.
 2. Docker's `json-file` driver wraps stdout lines with container labels (`com.clm.collect`, `com.clm.service`, `com.clm.env`) and enforces disk rotation (`max-size: 10m`, `max-file: 3`).
 3. Fluent Bit tails `/var/lib/docker/containers/*/*-json.log` with a persistent SQLite Tail DB (`/fluent-bit/state/tail.db`), enriches `container_id` and container labels via `enrich.lua`, drops non-business containers via `grep`, parses the inner JSON, writes chunks to persistent filesystem storage (`/fluent-bit/buffer`), and POSTs JSON batches to `log-ingestion-gateway:8084/api/v1/logs`.
@@ -105,11 +138,26 @@ Detailed diagrams and contracts: [docs/architecture.md](docs/architecture.md) an
 
 ---
 
-## 5. Why Fluent Bit, RabbitMQ, and Prometheus?
+## 5. Why Fluent Bit, RabbitMQ, Prometheus & Tempo?
 
-- **Why Fluent Bit**: Lightweight C-based log collector (~30–60 MiB RAM under 1,000 req/s load), decoupled from app code, persistent SQLite Tail DB for crash/restart offset tracking, and filesystem chunk buffering so app containers never block on downstream logging outages. See [docs/architecture.md](docs/architecture.md#3-fluent-bit-configuration-reference) for every option explained.
+```mermaid
+flowchart LR
+    m["Prometheus Metrics\n(RED + Pipeline + Exemplars)"]
+    t["Grafana Tempo Traces\n(7-Span Saga + Service Graph)"]
+    l["PostgreSQL Centralized Logs\n(clm_logs + JSONB Search)"]
+    g["Grafana Dashboard 6\nUnified Root-Cause Analysis"]
+
+    m <-->|"Exemplar trace_id <-> tracesToMetrics"| t
+    l -->|"Clickable trace_id Link"| t
+    m --> g
+    t --> g
+    l --> g
+```
+
+- **Why Fluent Bit**: Lightweight C-based log collector (~30–60 MiB RAM under 1,000 req/s load), decoupled from app code, persistent SQLite Tail DB for crash/restart offset tracking, and filesystem chunk buffering so app containers never block on downstream logging outages. See [docs/architecture.md](docs/architecture.md#6-fluent-bit-configuration-reference) for every option explained.
 - **Why RabbitMQ**: Absorbs Double-Date log bursts (e.g., 4,300+ logs/s spikes) without overwhelming PostgreSQL, isolates `ERROR` logs from `INFO` floods via `clm.logs.error.queue`, provides durable storage during consumer/DB outages, and gives explicit broker-level retry/DLQ semantics. Delivery guarantee is **at-least-once** (publisher confirms ensure broker persistence; manual consumer acks ensure DB persistence), deduplicated via `event_id`.
-- **Why Prometheus**: Pull-based, low-overhead time-series metrics for both business services and the observability pipeline itself ("monitoring the monitoring"), enforcing low-cardinality labels (no `order_id`, `trace_id`, or raw URLs).
+- **Why Prometheus**: Pull-based, low-overhead time-series metrics for both business services and the observability pipeline itself ("monitoring the monitoring"), enforcing low-cardinality labels (no `order_id`, `trace_id`, or raw URLs) while carrying `trace_id` safely via OpenMetrics **Exemplars**.
+- **Why OpenTelemetry & Grafana Tempo**: Adds end-to-end distributed tracing (`order-service` → `inventory-service` / `payment-service` + saga compensation) using a bounded non-blocking `BatchSpanProcessor`, unifying the exact same W3C `trace_id` across Prometheus Exemplars, Tempo trace waterfalls, and PostgreSQL `clm_logs`.
 
 ---
 
@@ -122,16 +170,16 @@ Detailed diagrams and contracts: [docs/architecture.md](docs/architecture.md) an
 ### Start the Full Stack
 ```bash
 make init-env   # creates .env from .env.example (never commit .env)
-make up         # builds all 5 Go services and starts all 13 containers
+make up         # builds all 5 Go services and starts the full stack (13 running services + init)
 make ps         # verify container health
 ```
 
 Default localhost-only UIs:
 - **Order Service API**: `http://127.0.0.1:8081` (`POST /api/v1/orders`, `GET /api/v1/orders/{id}`, `/health`, `/ready`, `/metrics`)
 - **Prometheus**: `http://127.0.0.1:9090` (Targets: `/targets`, Alerts: `/alerts`)
-- **Grafana**: `http://127.0.0.1:3000` (credentials from `.env`: default `clm_viewer` / `change_me_grafana_2026`, folder: **Mini CLM Platform**)
+- **Grafana**: `http://127.0.0.1:3000` (credentials from `.env`: default `clm_viewer` / `change_me_grafana_2026`, folder: **Mini CLM Platform**, 3-Pillar RCA: `/d/clm-observability-rca`)
 
-Optional localhost-only operator/debug ports (RabbitMQ UI `127.0.0.1:15672`, Postgres `127.0.0.1:5432`, Gateway `8084`, Processor `8085`):
+Optional localhost-only operator/debug ports (RabbitMQ UI `127.0.0.1:15672`, Postgres `127.0.0.1:5432`, Gateway `8084`, Processor `8085`, Tempo `3200`/`4318`):
 ```bash
 make up-debug
 ```
