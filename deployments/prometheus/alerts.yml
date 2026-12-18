@@ -2,8 +2,8 @@
 # Prometheus Alerting Rules - Mini CLM Platform
 #
 # NOTE: Thresholds and `for` durations below are PROTOTYPE DEMONSTRATION DEFAULTS
-# tuned to trigger visibly during local failure simulations and 10-15 minute
-# technical interviews. They are NOT universal production SLOs. In production,
+# tuned to trigger visibly during local failure simulations and live
+# demonstrations. They are NOT universal production SLOs. In production,
 # derive thresholds from error budgets and multi-window burn-rate alerts.
 # =============================================================================
 

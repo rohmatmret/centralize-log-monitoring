@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # =============================================================================
-# Mini CLM Platform - 10-15 Minute Technical Interview Demo Script
-# Demonstrates 3 Senior Engineering Competencies:
+# Mini CLM Platform - 10-15 Minute End-to-End Platform Demo Script
+# Demonstrates Three Core Engineering Pillars:
 #   1. Platform Engineering     (Decoupled logs + metrics + OTel/Tempo pipeline)
 #   2. Reliability Engineering  (Broker/consumer outages, retries, backpressure)
 #   3. Observability Engineering(Metrics Exemplars <-> Postgres Logs <-> Tempo Traces)

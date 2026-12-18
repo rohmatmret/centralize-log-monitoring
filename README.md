@@ -1,6 +1,6 @@
 # Mini CLM Platform — Centralized Logging & Monitoring
 
-A lightweight, production-inspired **Centralized Logging, Monitoring & Distributed Tracing (CLM)** platform built in Go, Fluent Bit, RabbitMQ, PostgreSQL, Prometheus, OpenTelemetry, Grafana Tempo, Grafana, and Docker Compose. Designed to demonstrate three distinct Senior Engineering competencies in 24/7 e-commerce and logistics interviews (e.g., AlloFresh):
+A lightweight, production-inspired **Centralized Logging, Monitoring & Distributed Tracing (CLM)** platform built in Go, Fluent Bit, RabbitMQ, PostgreSQL, Prometheus, OpenTelemetry, Grafana Tempo, Grafana, and Docker Compose. Designed for high-throughput 24/7 e-commerce and logistics workloads across three engineering pillars:
 
 1. **Platform Engineering**: Designing a decoupled, bounded-resource, least-privilege telemetry pipeline across logs, metrics, and traces.
 2. **Reliability Engineering**: Preventing message loss with publisher confirms, manual consumer acks, bounded retries, DLQs, filesystem buffering, backpressure, idempotency, and graceful recovery.
@@ -191,13 +191,13 @@ make test-unit        # unit tests only (no Docker needed)
 make test-integration # live Docker Compose integration tests only
 ```
 
-### Run Failure Simulations, Load Benchmarks, & Interview Demo
+### Run Failure Simulations, Load Benchmarks & Guided Demo
 ```bash
 make simulate-failures                              # Scenarios A, B, C, D, F, G
 ./scripts/failure-simulation/run-scenarios.sh B C   # run specific scenarios
 make load-test RATE=500 DURATION=15s                # configurable Go load generator
 ./scripts/benchmark/run-benchmark.sh 100 500 1000   # full Scenario E benchmark report
-./scripts/demo.sh                                   # 10–15 minute guided interview demo
+./scripts/demo.sh                                   # 10–15 minute guided platform demo
 ```
 
 ---
@@ -235,4 +235,4 @@ Benchmarked locally on macOS ARM64 (Docker Desktop) with Docker Compose CPU/memo
 - [docs/reliability.md](docs/reliability.md) — Publisher confirms vs consumer acks, at-least-once semantics, failure test evidence, benchmark & cost report.
 - [docs/troubleshooting.md](docs/troubleshooting.md) — Component-by-component diagnostic commands and common issues.
 - [docs/runbook.md](docs/runbook.md) — Alert-by-alert incident response playbooks, DLQ replay, and retention operations.
-- [docs/interview-guide.md](docs/interview-guide.md) — Senior Platform Engineer Q&A covering all 12 core architectural questions + 10–15 min demo script.
+- [docs/architecture-faq.md](docs/architecture-faq.md) — Architectural design Q&A covering 13 core engineering trade-offs + 10–15 min live walkthrough.
